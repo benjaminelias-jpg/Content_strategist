@@ -39,6 +39,28 @@ las palabras que llevan enfasis, porque son las que se ven.
 """
 
 
+def _decodificar(audio: str):
+    """Decodifica a 16 kHz mono con ffmpeg y devuelve el array.
+
+    faster_whisper decodifica con PyAV cuando se le pasa una ruta, y segun
+    que version de PyAV este instalada revienta con
+    `open() got an unexpected keyword argument 'metadata_errors'`. El
+    transcriptor acepta tambien un array de float32 a 16 kHz, asi que se
+    decodifica aqui con ffmpeg, que ya es dependencia del proyecto, y PyAV
+    deja de estar en el camino.
+    """
+    import subprocess
+    import numpy as np
+    p = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", audio, "-f", "s16le",
+         "-acodec", "pcm_s16le", "-ac", "1", "-ar", "16000", "-"],
+        capture_output=True)
+    if p.returncode != 0 or not p.stdout:
+        sys.stderr.write(p.stderr.decode("utf-8", "replace")[-2000:])
+        raise SystemExit(f"ffmpeg no pudo decodificar {audio}")
+    return np.frombuffer(p.stdout, dtype=np.int16).astype("float32") / 32768.0
+
+
 def por_whisper(audio: str, modelo: str, idioma: str | None):
     try:
         from faster_whisper import WhisperModel
@@ -51,7 +73,8 @@ def por_whisper(audio: str, modelo: str, idioma: str | None):
         return _openai_whisper(audio, modelo, idioma)
 
     m = WhisperModel(modelo, device="cpu", compute_type="int8")
-    segs, _ = m.transcribe(audio, language=idioma, word_timestamps=True)
+    segs, _ = m.transcribe(_decodificar(audio), language=idioma,
+                           word_timestamps=True)
     palabras = []
     for s in segs:
         for w in (s.words or []):
